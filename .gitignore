@@ -25,4 +25,5 @@ go.work
 .space
 
 # main
-main
+
+/main
