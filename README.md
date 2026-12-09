@@ -40,6 +40,16 @@ Returns up to 50 users whose GitHub profile location matches the country, ordere
 - `400` for an invalid country name, `502` if GitHub cannot be reached. Errors are returned as `{ "message": "..." }`.
 - Results are cached for 5 minutes; cached responses include `Served-From: Cache`.
 
+### `GET /rank/<country>/<username>`
+
+Returns a user's rank among the most followed users in a country, e.g. `{ "rank": "20th" }`, or `{ "rank": "not found" }` if they are not in the top 50. Usernames are case-insensitive.
+
+Use it in a [Shields.io](https://shields.io/badges/dynamic-json-badge) badge:
+
+```
+https://img.shields.io/badge/dynamic/json?query=%24.rank&url=https://gh-most-followed-api.up.railway.app/rank/egypt/kerolloz
+```
+
 ## Environment Variables
 
 The project requires certain environment variables to be set in order to function properly. You can find a list of required variables in the `.env.example` file.

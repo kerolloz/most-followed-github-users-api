@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -186,13 +187,58 @@ func TestCompression(t *testing.T) {
 func TestRouting(t *testing.T) {
 	f := &fakeFinder{fn: func(context.Context, string) ([]github.User, error) { return nil, nil }}
 	h := newHandler(f)
-	if rec := get(t, h, "/rank/egypt/someone", nil); rec.Code != http.StatusNotFound {
-		t.Errorf("/rank: status = %d, want 404", rec.Code)
+	if rec := get(t, h, "/unknown", nil); rec.Code != http.StatusNotFound {
+		t.Errorf("/unknown: status = %d, want 404", rec.Code)
 	}
 	req := httptest.NewRequest(http.MethodPost, "/most_followed_users?country=egypt", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST: status = %d, want 405", rec.Code)
+	}
+}
+
+func TestRank(t *testing.T) {
+	f := &fakeFinder{fn: func(context.Context, string) ([]github.User, error) {
+		users := make([]github.User, 25)
+		for i := range users {
+			users[i].Login = fmt.Sprintf("user%d", i+1)
+		}
+		users[19].Login = "kerolloz"
+		return users, nil
+	}}
+	h := newHandler(f)
+
+	tests := []struct {
+		path     string
+		wantCode int
+		wantRank string
+	}{
+		{"/rank/egypt/kerolloz", http.StatusOK, "20th"},
+		{"/rank/Egypt/KeRoLLoZ", http.StatusOK, "20th"},
+		{"/rank/egypt/user1", http.StatusOK, "1st"},
+		{"/rank/egypt/user22", http.StatusOK, "22nd"},
+		{"/rank/egypt/nobody", http.StatusOK, "not found"},
+		{"/rank/egypt%22x/kerolloz", http.StatusBadRequest, ""},
+		{"/rank/egypt/bad%22name", http.StatusBadRequest, ""},
+	}
+	for _, tt := range tests {
+		rec := get(t, h, tt.path, nil)
+		if rec.Code != tt.wantCode {
+			t.Errorf("%s: status = %d, want %d", tt.path, rec.Code, tt.wantCode)
+			continue
+		}
+		if tt.wantRank == "" {
+			continue
+		}
+		var body map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body["rank"] != tt.wantRank {
+			t.Errorf("%s: body = %s, want rank %q", tt.path, rec.Body.String(), tt.wantRank)
+		}
+	}
+
+	// Every lookup in a country shares one cached list: one GitHub call total.
+	if n := f.calls.Load(); n != 1 {
+		t.Errorf("finder called %d times, want 1", n)
 	}
 }

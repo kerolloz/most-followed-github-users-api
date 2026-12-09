@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
+	"github.com/dustin/go-humanize"
 	"github.com/gorilla/handlers"
 	"github.com/hashicorp/golang-lru/v2/expirable"
 	"golang.org/x/sync/singleflight"
@@ -45,6 +47,7 @@ func New(finder UserFinder, logger *slog.Logger) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /most_followed_users", s.handleMostFollowedUsers)
+	mux.HandleFunc("GET /rank/{country}/{username}", s.handleRank)
 
 	cors := handlers.CORS(handlers.AllowedOrigins([]string{"*"}))
 	return cors(handlers.CompressHandler(mux))
@@ -56,11 +59,43 @@ func (s *server) handleMostFollowedUsers(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "Invalid country name")
 		return
 	}
+	users, ok := s.users(w, r, country)
+	if !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, users)
+}
 
+// handleRank reports a user's rank in their country, e.g. {"rank":"20th"},
+// or {"rank":"not found"} if they are not in the top 50.
+func (s *server) handleRank(w http.ResponseWriter, r *http.Request) {
+	country, ok := NormalizeCountry(r.PathValue("country"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "Invalid country name")
+		return
+	}
+	username := r.PathValue("username")
+	if !usernamePattern.MatchString(username) {
+		writeError(w, http.StatusBadRequest, "Invalid username")
+		return
+	}
+	users, ok := s.users(w, r, country)
+	if !ok {
+		return
+	}
+	rank := "not found"
+	if i := slices.IndexFunc(users, func(u github.User) bool { return strings.EqualFold(u.Login, username) }); i >= 0 {
+		rank = humanize.Ordinal(i + 1)
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"rank": rank})
+}
+
+// users returns the most followed users in country from the cache or GitHub.
+// On failure it writes an error response and returns false.
+func (s *server) users(w http.ResponseWriter, r *http.Request, country string) ([]github.User, bool) {
 	if users, ok := s.cache.Get(country); ok {
 		w.Header().Set("Served-From", "Cache")
-		writeJSON(w, http.StatusOK, users)
-		return
+		return users, true
 	}
 
 	// Concurrent requests for the same country share one GitHub call. It is
@@ -79,10 +114,13 @@ func (s *server) handleMostFollowedUsers(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		s.logger.Error("fetching most followed users", "country", country, "error", err)
 		writeError(w, http.StatusBadGateway, "Could not fetch users from GitHub, please try again later")
-		return
+		return nil, false
 	}
-	writeJSON(w, http.StatusOK, v.([]github.User))
+	return v.([]github.User), true
 }
+
+// usernamePattern matches GitHub logins: up to 39 letters, digits or hyphens.
+var usernamePattern = regexp.MustCompile(`^[a-zA-Z0-9-]{1,39}$`)
 
 var countryPattern = regexp.MustCompile(`^[a-z]+( [a-z]+)*$`)
 
