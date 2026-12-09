@@ -4,7 +4,6 @@
 </p>
 <p align="center">
   <img src="https://img.shields.io/static/v1?logo=go&label=&message=go&&color=333&style=for-the-badge" alt="go" />
-  <img src="https://img.shields.io/static/v1?logo=fastify&label=&message=Fastify&style=for-the-badge&color=333" alt="deta" />
   <img src="https://img.shields.io/static/v1?logo=github&label=&message=github&&color=333&style=for-the-badge" alt="github" />
 </p>
 <p align="center">
@@ -13,14 +12,33 @@
 
 ## Getting Started
 
-To get started with the project, follow these steps:
+Requires Go 1.26 or later.
 
-1. Clone the repository  
-1. Navigate to the project directory
+1. Clone the repository
 1. Set the [required environment variables](#environment-variables)
-1. Install the project dependencies using `go get ./...`  
-1. Build the project using `go build -o main ./app`
-1. Run the project using `./main`
+1. Run the server with `go run .` (or build it with `go build -o main .` and run `./main`)
+
+The server listens on `PORT` (default `8080`).
+
+```bash
+curl "http://localhost:8080/most_followed_users?country=egypt"
+```
+
+Run the tests with `go test ./...`. A `Dockerfile` is included for container deployments.
+
+## API
+
+### `GET /most_followed_users?country=<country>`
+
+Returns up to 50 users whose GitHub profile location matches the country, ordered by follower count:
+
+```json
+[{ "name": "...", "login": "...", "bio": "...", "followers": { "totalCount": 123 } }]
+```
+
+- `country`: letters and spaces, case-insensitive (e.g. `egypt`, `united states`).
+- `400` for an invalid country name, `502` if GitHub cannot be reached. Errors are returned as `{ "message": "..." }`.
+- Results are cached for 5 minutes; cached responses include `Served-From: Cache`.
 
 ## Environment Variables
 
