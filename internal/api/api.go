@@ -47,7 +47,7 @@ func New(finder UserFinder, logger *slog.Logger) http.Handler {
 	mux.HandleFunc("GET /most_followed_users", s.handleMostFollowedUsers)
 
 	cors := handlers.CORS(handlers.AllowedOrigins([]string{"*"}))
-	return secure(cors(handlers.CompressHandler(mux)))
+	return cors(handlers.CompressHandler(mux))
 }
 
 func (s *server) handleMostFollowedUsers(w http.ResponseWriter, r *http.Request) {
@@ -104,23 +104,4 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"message": message})
-}
-
-// secure redirects plain-HTTP requests (as reported by the TLS-terminating
-// proxy) to HTTPS and sets security headers suited to a JSON API.
-func secure(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.Header.Get("X-Forwarded-Proto") {
-		case "http":
-			http.Redirect(w, r, "https://"+r.Host+r.URL.RequestURI(), http.StatusPermanentRedirect)
-			return
-		case "https":
-			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload")
-		}
-		h := w.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
-		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
-		next.ServeHTTP(w, r)
-	})
 }

@@ -21,7 +21,7 @@ func newTestClient(t *testing.T, handler http.HandlerFunc) *Client {
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	return &Client{Token: "test-token", Endpoint: srv.URL, HTTPClient: srv.Client()}
+	return newClient(srv.URL, "test-token")
 }
 
 func TestMostFollowedUsers(t *testing.T) {
@@ -42,7 +42,8 @@ func TestMostFollowedUsers(t *testing.T) {
 		if strings.Contains(req.Query, "egypt") {
 			t.Error("location must be passed as a variable, not in the query document")
 		}
-		// The second node is an organization, which decodes as an empty user.
+		// The second node is an organization, which has no user fields.
+		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(`{"data":{"search":{"nodes":[
 			{"name":"Ada","login":"ada","bio":"hi","followers":{"totalCount":10}},
 			{},
@@ -57,8 +58,8 @@ func TestMostFollowedUsers(t *testing.T) {
 	if len(users) != 2 || users[0].Login != "ada" || users[1].Login != "bob" {
 		t.Fatalf("users = %+v, want ada and bob", users)
 	}
-	if users[0].Followers.TotalCount != 10 {
-		t.Errorf("followers = %d, want 10", users[0].Followers.TotalCount)
+	if users[0].Name != "Ada" || users[0].Bio != "hi" || users[0].Followers.TotalCount != 10 {
+		t.Errorf("users[0] = %+v", users[0])
 	}
 }
 
@@ -69,9 +70,9 @@ func TestMostFollowedUsersErrors(t *testing.T) {
 		body    string
 		wantErr string
 	}{
-		{"unauthorized", http.StatusUnauthorized, `{"message":"Bad credentials"}`, "unexpected status 401"},
+		{"unauthorized", http.StatusUnauthorized, `{"message":"Bad credentials"}`, "401"},
 		{"graphql error", http.StatusOK, `{"errors":[{"message":"API rate limit exceeded"}]}`, "API rate limit exceeded"},
-		{"invalid json", http.StatusOK, `<html>`, "decoding response"},
+		{"invalid json", http.StatusOK, `<html>`, "github:"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

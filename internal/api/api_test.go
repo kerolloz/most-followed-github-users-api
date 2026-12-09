@@ -183,32 +183,6 @@ func TestCompression(t *testing.T) {
 	}
 }
 
-func TestSecure(t *testing.T) {
-	f := &fakeFinder{fn: func(context.Context, string) ([]github.User, error) { return nil, nil }}
-	h := newHandler(f)
-
-	rec := get(t, h, "/most_followed_users?country=egypt", map[string]string{"X-Forwarded-Proto": "http"})
-	if rec.Code != http.StatusPermanentRedirect {
-		t.Errorf("plain HTTP: status = %d, want 308", rec.Code)
-	}
-	if loc := rec.Header().Get("Location"); loc != "https://example.com/most_followed_users?country=egypt" {
-		t.Errorf("Location = %q", loc)
-	}
-
-	rec = get(t, h, "/most_followed_users?country=egypt", map[string]string{"X-Forwarded-Proto": "https"})
-	if rec.Header().Get("Strict-Transport-Security") == "" {
-		t.Error("missing Strict-Transport-Security over HTTPS")
-	}
-	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
-		t.Error("missing X-Content-Type-Options")
-	}
-
-	// Local development: no proxy header, no redirect.
-	if rec := get(t, h, "/most_followed_users?country=egypt", nil); rec.Code != http.StatusOK {
-		t.Errorf("local request: status = %d, want 200", rec.Code)
-	}
-}
-
 func TestRouting(t *testing.T) {
 	f := &fakeFinder{fn: func(context.Context, string) ([]github.User, error) { return nil, nil }}
 	h := newHandler(f)

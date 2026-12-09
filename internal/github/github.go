@@ -3,37 +3,15 @@
 package github
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"net/http"
-	"strings"
 	"time"
+
+	"github.com/shurcooL/githubv4"
+	"golang.org/x/oauth2"
 )
 
-// DefaultEndpoint is the GitHub GraphQL API endpoint.
-const DefaultEndpoint = "https://api.github.com/graphql"
-
-// maxResponseBytes caps how much of a GitHub response is read.
-const maxResponseBytes = 5 << 20
-
-// query takes the search string as a variable, so user input is never
-// interpolated into the GraphQL document.
-const query = `query ($q: String!) {
-  search(query: $q, type: USER, first: 50) {
-    nodes {
-      ... on User {
-        name
-        login
-        bio
-        followers { totalCount }
-      }
-    }
-  }
-}`
+const endpoint = "https://api.github.com/graphql"
 
 // User is a GitHub user as returned by the API.
 type User struct {
@@ -50,18 +28,18 @@ type Followers struct {
 
 // Client calls the GitHub GraphQL API.
 type Client struct {
-	Token      string
-	Endpoint   string
-	HTTPClient *http.Client
+	gql *githubv4.Client
 }
 
 // NewClient returns a Client for the public GitHub API, authenticated with token.
 func NewClient(token string) *Client {
-	return &Client{
-		Token:      token,
-		Endpoint:   DefaultEndpoint,
-		HTTPClient: &http.Client{Timeout: 10 * time.Second},
-	}
+	return newClient(endpoint, token)
+}
+
+func newClient(url, token string) *Client {
+	httpClient := oauth2.NewClient(context.Background(), oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token}))
+	httpClient.Timeout = 10 * time.Second
+	return &Client{gql: githubv4.NewEnterpriseClient(url, httpClient)}
 }
 
 // SearchQuery returns the GitHub search string for a location. The location
@@ -74,69 +52,23 @@ func SearchQuery(location string) string {
 // MostFollowedUsers returns up to 50 users whose profile location matches
 // location, ordered by follower count (highest first).
 func (c *Client) MostFollowedUsers(ctx context.Context, location string) ([]User, error) {
-	payload, err := json.Marshal(map[string]any{
-		"query":     query,
-		"variables": map[string]string{"q": SearchQuery(location)},
-	})
-	if err != nil {
-		return nil, err
+	var q struct {
+		Search struct {
+			Nodes []struct {
+				User User `graphql:"... on User"`
+			}
+		} `graphql:"search(query: $q, type: USER, first: 50)"`
 	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := c.HTTPClient.Do(req)
-	if err != nil {
+	if err := c.gql.Query(ctx, &q, map[string]any{"q": githubv4.String(SearchQuery(location))}); err != nil {
 		return nil, fmt.Errorf("github: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
-	if err != nil {
-		return nil, fmt.Errorf("github: reading response: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("github: unexpected status %d: %s", resp.StatusCode, truncate(body, 200))
-	}
-
-	var result struct {
-		Data struct {
-			Search struct {
-				Nodes []User `json:"nodes"`
-			} `json:"search"`
-		} `json:"data"`
-		Errors []struct {
-			Message string `json:"message"`
-		} `json:"errors"`
-	}
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, fmt.Errorf("github: decoding response: %w", err)
-	}
-	if len(result.Errors) > 0 {
-		messages := make([]string, len(result.Errors))
-		for i, e := range result.Errors {
-			messages[i] = e.Message
-		}
-		return nil, errors.New("github: " + strings.Join(messages, "; "))
 	}
 
 	// Nodes that are not users decode as empty values; drop them.
-	users := make([]User, 0, len(result.Data.Search.Nodes))
-	for _, u := range result.Data.Search.Nodes {
-		if u.Login != "" {
-			users = append(users, u)
+	users := make([]User, 0, len(q.Search.Nodes))
+	for _, n := range q.Search.Nodes {
+		if n.User.Login != "" {
+			users = append(users, n.User)
 		}
 	}
 	return users, nil
-}
-
-func truncate(b []byte, n int) string {
-	if len(b) <= n {
-		return string(b)
-	}
-	return string(b[:n]) + "..."
 }
