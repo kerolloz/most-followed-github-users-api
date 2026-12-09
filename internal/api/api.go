@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/handlers"
+	"github.com/hashicorp/golang-lru/v2/expirable"
 	"golang.org/x/sync/singleflight"
 
 	"github.com/kerolloz/most-followed-github-users-api/internal/github"
@@ -30,7 +31,7 @@ type UserFinder interface {
 type server struct {
 	finder UserFinder
 	logger *slog.Logger
-	cache  *ttlCache[[]github.User]
+	cache  *expirable.LRU[string, []github.User]
 	group  singleflight.Group
 }
 
@@ -39,12 +40,13 @@ func New(finder UserFinder, logger *slog.Logger) http.Handler {
 	s := &server{
 		finder: finder,
 		logger: logger,
-		cache:  newTTLCache[[]github.User](cacheTTL, cacheMaxEntries),
+		cache:  expirable.NewLRU[string, []github.User](cacheMaxEntries, nil, cacheTTL),
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /most_followed_users", s.handleMostFollowedUsers)
 
+	cors := handlers.CORS(handlers.AllowedOrigins([]string{"*"}))
 	return secure(cors(handlers.CompressHandler(mux)))
 }
 
@@ -71,7 +73,7 @@ func (s *server) handleMostFollowedUsers(w http.ResponseWriter, r *http.Request)
 		if err != nil {
 			return nil, err
 		}
-		s.cache.Set(country, users)
+		s.cache.Add(country, users)
 		return users, nil
 	})
 	if err != nil {
@@ -102,14 +104,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"message": message})
-}
-
-// cors allows any origin to read responses.
-func cors(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		next.ServeHTTP(w, r)
-	})
 }
 
 // secure redirects plain-HTTP requests (as reported by the TLS-terminating

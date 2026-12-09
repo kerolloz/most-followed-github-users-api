@@ -76,7 +76,7 @@ func TestMostFollowedUsers(t *testing.T) {
 	}}
 	h := newHandler(f)
 
-	rec := get(t, h, "/most_followed_users?country=Egypt", nil)
+	rec := get(t, h, "/most_followed_users?country=Egypt", map[string]string{"Origin": "https://gh-most-followed.pages.dev"})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
